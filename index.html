@@ -1,0 +1,371 @@
+ <!DOCTYPE html>
+
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lamumu Cow Chase</title>
+  <style>
+    :root { --bg:#0f1221; --ink:#eaeaf0; --accent:#5de4c7; --accent2:#8da0fc; --accent3:#ff7a90; }
+    *{box-sizing:border-box}
+    body{margin:0;background:radial-gradient(1200px 800px at 70% -10%, #1b2250 0%, #0b0e1c 60%, #070910 100%);font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,"Noto Sans",sans-serif;color:var(--ink);}
+    header{display:flex;align-items:center;justify-content:center;gap:.75rem;padding:1rem 1.25rem;background:linear-gradient(180deg,#13173a,#0f1221);position:sticky;top:0;z-index:2;border-bottom:1px solid #1f244a}
+    header h1{margin:0;font-size:clamp(18px,2.4vw,28px);letter-spacing:.3px}
+    header .badge{padding:.25rem .6rem;border-radius:999px;background:#1b2045;border:1px solid #2a3071;font-size:.8rem;opacity:.9}
+
+
+    .wrap{max-width:980px;margin:1.2rem auto;padding:0 1rem 2rem}
+    .panel{display:grid;grid-template-columns:1fr;gap:1rem}
+    canvas{width:100%;max-width:980px;background:linear-gradient(#1b1f3c,#0e1125);border-radius:20px;border:1px solid #1f244a;box-shadow:0 20px 60px rgba(0,0,0,.4);display:block}
+
+
+    .hud{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:.25rem 0 0}
+    .stat{background:#11152b;border:1px solid #1f244a;padding:.5rem .8rem;border-radius:12px;min-width:120px;display:flex;align-items:center;gap:.5rem}
+    .dot{width:12px;height:12px;border-radius:50%}
+    .c1{background:var(--accent3)} .c2{background:var(--accent2)} .c3{background:var(--accent)}
+
+
+    .controls{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:center;margin-top:.75rem}
+    .btn{background:#151a3a;border:1px solid #283071;border-radius:14px;color:var(--ink);padding:.65rem .9rem;min-width:90px;cursor:pointer;transition:.2s;user-select:none}
+    .btn:hover{transform:translateY(-1px);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+    .btn:active{transform:translateY(1px)}
+    .btn.primary{background:linear-gradient(180deg,#2c3479,#242b64);border-color:#3a469a}
+
+
+    .touchpad{display:none;gap:.5rem;justify-content:center;margin-top:.5rem}
+    .tp{width:64px;height:64px;border-radius:16px;background:#14183a;border:1px solid #283071;display:grid;place-content:center;font-weight:700}
+
+
+    footer{opacity:.7;text-align:center;margin-top:1rem;font-size:.9rem}
+    @media (max-width:720px){ .touchpad{display:flex} }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Lamumu Cow Chase</h1>
+    <div class="badge">Playable on Web</div>
+  </header>
+
+
+  <div class="wrap">
+    <div class="panel">
+      <canvas id="game" width="980" height="520" aria-label="Cow chase game"></canvas>
+
+
+      <div class="hud">
+        <div class="stat" id="score"><span class="dot c3"></span><b>Score:</b><span>0</span></div>
+        <div class="stat" id="best"><span class="dot c2"></span><b>Best:</b><span>0</span></div>
+        <div class="stat" id="lives"><span class="dot c1"></span><b>Lives:</b><span>3</span></div>
+        <div class="controls">
+          <button class="btn primary" id="start">▶️ Start / Restart</button>
+          <button class="btn" id="pause">⏸️ Pause</button>
+          <button class="btn" id="help">❔ Help</button>
+        </div>
+      </div>
+
+
+      <div class="touchpad">
+        <div class="tp" data-dir="left">⬅️</div>
+        <div class="tp" data-dir="up">⬆️</div>
+        <div class="tp" data-dir="down">⬇️</div>
+        <div class="tp" data-dir="right">➡️</div>
+      </div>
+
+
+      <footer>
+        حرکت با کلیدهای ⬅️⬆️⬇️➡️ (یا لمس روی موبایل) — سکه‌های لوگوی سه‌دایره را جمع کن و از موانع فرار کن. هر 10 امتیاز سرعت بیشتر می‌شود!
+      </footer>
+    </div>
+  </div>
+
+
+  <script>
+  (function(){
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+
+    // --- World ---
+    const W = canvas.width, H = canvas.height;
+    const lanes = 3; // vertical lanes
+    const laneY = i => H - 120 - i * 140; // 0..2
+
+
+    // --- State ---
+    let running = false, paused = false;
+    let score = 0, best = +(localStorage.getItem('lamumu_best')||0);
+    let lives = 3;
+    let speed = 6; // world scroll speed
+    let tick = 0;
+
+
+    // HUD refs
+    const scoreEl = document.querySelector('#score span:last-child');
+    const bestEl  = document.querySelector('#best span:last-child');
+    const livesEl = document.querySelector('#lives span:last-child');
+    bestEl.textContent = best;
+
+
+    // --- Player (Cow in Police Car) ---
+    const player = { x: 120, lane: 1, w: 120, h: 70, vx: 0 };
+
+
+    // --- Entities ---
+    const obstacles = []; // cars/ cones
+    const tokens = []; // common logo coins
+
+
+    function reset(){
+      score = 0; speed = 6; tick = 0; lives = 3; player.lane = 1; player.vx = 0;
+      obstacles.length = 0; tokens.length = 0; running = true; paused = false;
+      updateHud();
+      loop();
+    }
+
+
+    function updateHud(){
+      scoreEl.textContent = score;
+      livesEl.textContent = lives;
+      bestEl.textContent = best;
+    }
+
+
+    // --- Drawing helpers ---
+    function roundRect(x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+    }
+
+
+    function drawBackground(){
+      // road
+      ctx.fillStyle = '#0a0f22';
+      ctx.fillRect(0,0,W,H);
+
+
+      // lane stripes
+      ctx.strokeStyle = 'rgba(255,255,255,.08)';
+      ctx.lineWidth = 2;
+      for(let i=0;i<lanes;i++){
+        const y = laneY(i) + 40;
+        ctx.beginPath();
+        ctx.moveTo(0,y); ctx.lineTo(W,y);
+        ctx.stroke();
+      }
+
+
+      // distant skyline
+      ctx.fillStyle = '#12173a';
+      for(let i=0;i<10;i++){
+        const w = 60 + Math.random()*120;
+        const h = 60 + Math.random()*120;
+        const x = (i*120 + (tick*0.3)%120) % (W+120) - 120;
+        ctx.fillRect(x, H- h - 420, w, h);
+      }
+    }
+
+
+    function drawCowCar(px,py){
+      // police car body
+      const w = player.w, h = player.h; const x = px, y = py - h/2;
+      ctx.save();
+      // wheels
+      ctx.fillStyle = '#1a1f33';
+      ctx.beginPath(); ctx.ellipse(x+28,y+h-6,18,12,0,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(x+w-28,y+h-6,18,12,0,0,Math.PI*2); ctx.fill();
+      // chassis
+      ctx.fillStyle = '#0e1328'; roundRect(x,y,w,h,14); ctx.fill();
+      // doors (white)
+      ctx.fillStyle = '#e9eefc'; roundRect(x+36,y+10,w-72,h-22,8); ctx.fill();
+      // COMMON text
+      ctx.fillStyle = '#0e1328'; ctx.font = 'bold 20px system-ui'; ctx.textAlign='center'; ctx.fillText('COMMON', x+w/2, y+h/2+7);
+      // siren
+      ctx.fillStyle = '#e94b4b'; roundRect(x+w/2-38,y-10,38,12,3); ctx.fill();
+      ctx.fillStyle = '#4bb6ff'; roundRect(x+w/2,y-10,38,12,3); ctx.fill();
+
+
+      // cow head peeking from window
+      const cx = x+ w/2 - 10, cy = y+ 6;
+      // head
+      ctx.fillStyle = '#fff7ef'; ctx.beginPath(); ctx.ellipse(cx, cy, 26, 22, 0, 0, Math.PI*2); ctx.fill();
+      // gray patches like reference
+      ctx.fillStyle = '#9aa0ad'; ctx.beginPath(); ctx.ellipse(cx-10, cy+2, 16, 12, 0, 0, Math.PI*2); ctx.fill();
+      // ears
+      ctx.fillStyle = '#2a2f42'; ctx.beginPath(); ctx.ellipse(cx-24, cy-6, 7, 9, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx+24, cy-6, 7, 9, 0, 0, Math.PI*2); ctx.fill();
+      // beanie
+      ctx.fillStyle = '#6fa8ff'; roundRect(cx-28, cy-22, 56, 16, 8); ctx.fill();
+      // face
+      ctx.fillStyle = '#222838'; ctx.beginPath(); ctx.arc(cx-7, cy-2, 3, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx+7, cy-2, 3, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#ffb7b2'; ctx.beginPath(); ctx.ellipse(cx, cy+10, 14, 10, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#222838'; ctx.beginPath(); ctx.arc(cx-5, cy+10, 2, 0, Math.PI*2); ctx.arc(cx+5, cy+10, 2, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+
+
+    function spawn(){
+      // every ~45 ticks try to spawn something
+      if(tick % 45 !== 0) return;
+      const lane = Math.floor(Math.random()*lanes);
+      const type = Math.random() < 0.6 ? 'ob' : 'tk';
+      const y = laneY(lane);
+      if(type==='ob'){
+        obstacles.push({x: W+40, y, w: 110, h: 60, lane});
+      }else{
+        tokens.push({x: W+40, y, r: 16, lane});
+      }
+    }
+
+
+    function drawObstacle(o){
+      // other car / barrier
+      ctx.save();
+      ctx.translate(o.x, o.y-30);
+      roundRect(-55, -20, 110, 60, 12); ctx.fillStyle = '#1c2547'; ctx.fill();
+      ctx.fillStyle = '#d2d8f6'; roundRect(-30, -10, 60, 40, 8); ctx.fill();
+      ctx.restore();
+    }
+
+
+    function drawToken(t){
+      // three-circle logo coin
+      ctx.save(); ctx.translate(t.x, t.y);
+      ctx.beginPath(); ctx.arc(0,0,20,0,Math.PI*2); ctx.fillStyle = '#0c132a'; ctx.fill();
+      // circles
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.beginPath(); ctx.arc(-6,-2,10,0,Math.PI*2); ctx.fillStyle = '#ff7a90'; ctx.fill();
+      ctx.beginPath(); ctx.arc(6,-2,10,0,Math.PI*2); ctx.fillStyle = '#8da0fc'; ctx.fill();
+      ctx.beginPath(); ctx.arc(0,6,10,0,Math.PI*2); ctx.fillStyle = '#5de4c7'; ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.restore();
+    }
+
+
+    function rectsIntersect(a,b){
+      return Math.abs((a.x+a.w/2)-(b.x)) < (a.w/2+20) && Math.abs((a.y)-(b.y)) < (player.h/2+20);
+    }
+
+
+    function loop(){
+      if(!running) return;
+      if(paused){ requestAnimationFrame(loop); return; }
+      tick++;
+      ctx.clearRect(0,0,W,H);
+      drawBackground();
+
+
+      // player y from lane
+      const py = laneY(player.lane);
+      player.x += player.vx;
+      player.x = Math.max(80, Math.min(player.x, W-200));
+      drawCowCar(player.x, py);
+
+
+      // spawn & move
+      spawn();
+      for(const o of obstacles){ o.x -= speed; drawObstacle(o); }
+      for(const t of tokens){ t.x -= speed; drawToken(t); }
+
+
+      // collisions
+      for(let i=obstacles.length-1;i>=0;i--){
+        const o = obstacles[i];
+        if(o.x < -160){ obstacles.splice(i,1); continue; }
+        if(rectsIntersect({x:player.x,y:py,w:player.w,h:player.h}, {x:o.x,y:o.y})){
+          obstacles.splice(i,1);
+          lives--; shake(10);
+          if(lives<=0){ gameOver(); return; }
+        }
+      }
+      for(let i=tokens.length-1;i>=0;i--){
+        const t = tokens[i];
+        if(t.x < -60){ tokens.splice(i,1); continue; }
+        if(rectsIntersect({x:player.x,y:py,w:player.w,h:player.h}, {x:t.x,y:t.y})){
+          tokens.splice(i,1);
+          score+=1; if(score%10===0) speed += 0.6; updateHud();
+        }
+      }
+
+
+      // score over time
+      if(tick%30===0){ score++; if(score%10===0) speed+=0.4; updateHud(); }
+
+
+      requestAnimationFrame(loop);
+    }
+
+
+    function gameOver(){
+      running = false; paused = false;
+      if(score>best){ best = score; localStorage.setItem('lamumu_best', best); }
+      updateHud();
+      // overlay
+      ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = '#fff'; ctx.font = '700 44px system-ui'; ctx.textAlign='center';
+      ctx.fillText('Game Over', W/2, H/2-20);
+      ctx.font = '400 20px system-ui';
+      ctx.fillText('Press Start to try again', W/2, H/2+16);
+    }
+
+
+    // screen shake
+    let shakeT = 0; function shake(n){ shakeT = n; }
+    const _draw = ctx.drawImage;
+
+
+    // Input
+    const keys = new Set();
+    window.addEventListener('keydown', e=>{
+      if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','a','d','w','s',' '].includes(e.key)) e.preventDefault();
+      keys.add(e.key);
+      if(e.key==='ArrowUp' || e.key==='w'){ player.lane = Math.min(lanes-1, player.lane+1); }
+      if(e.key==='ArrowDown' || e.key==='s'){ player.lane = Math.max(0, player.lane-1); }
+      if(e.key==='ArrowLeft' || e.key==='a'){ player.vx = -8; }
+      if(e.key==='ArrowRight' || e.key==='d'){ player.vx = 8; }
+    });
+    window.addEventListener('keyup', e=>{
+      keys.delete(e.key);
+      if(['ArrowLeft','a','ArrowRight','d'].includes(e.key)) player.vx = 0;
+    });
+
+
+    // Touch controls
+    document.querySelectorAll('.tp').forEach(btn=>{
+      btn.addEventListener('touchstart', e=>{ e.preventDefault(); const d=btn.dataset.dir; tap(d); }, {passive:false});
+      btn.addEventListener('click', ()=> tap(btn.dataset.dir));
+    });
+    function tap(dir){
+      if(dir==='up') player.lane = Math.min(lanes-1, player.lane+1);
+      if(dir==='down') player.lane = Math.max(0, player.lane-1);
+      if(dir==='left'){ player.vx=-8; setTimeout(()=>player.vx=0,150); }
+      if(dir==='right'){ player.vx=8; setTimeout(()=>player.vx=0,150); }
+    }
+
+
+    // Buttons
+    document.getElementById('start').onclick = reset;
+    document.getElementById('pause').onclick = ()=>{ if(!running) return; paused=!paused; };
+    document.getElementById('help').onclick = ()=>{
+      alert('Controls\n\nDesktop: Arrow keys or WASD.\nMobile: Use on-screen arrows.\n\nGoal: Collect the three-circle COMMON tokens, avoid obstacles, and set a high score. Speed increases every 10 points!');
+    };
+
+
+    // initial splash
+    function splash(){
+      drawBackground();
+      const y = laneY(1);
+      drawCowCar(player.x, y);
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = '#ffffff'; ctx.textAlign='center';
+      ctx.font = '700 38px system-ui'; ctx.fillText('Lamumu Cow Chase', W/2, H/2-26);
+      ctx.font = '400 18px system-ui';
+      ctx.fillText('Press Start to Play — Collect COMMON tokens • Avoid obstacles', W/2, H/2+6);
+    }
+    splash();
+  })();
+  </script>
+</body>
+</html>
